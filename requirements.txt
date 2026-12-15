@@ -1,0 +1,10 @@
+fastapi==0.115.6
+uvicorn==0.34.0
+httpx==0.28.1
+tzdata==2025.2
+segno==1.6.6
+cryptography==44.0.0
+pypdf==5.1.0
+pytesseract==0.3.13
+pillow==11.0.0
+fastembed==0.9.1

@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>comms</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1d1f; --mute:#6b6b70; --line:#e4e2dc; --acc:#0b6e69; --warn:#b4471f; --chip:#eef3f2; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#141414; --card:#1e1e1f; --ink:#ececec; --mute:#9a9aa0; --line:#2e2e30; --acc:#4fb3ab; --warn:#e2865f; --chip:#22302e; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); padding-bottom:72px; }
+  header { padding:14px 16px 6px; display:flex; align-items:baseline; gap:10px; }
+  header h1 { font-size:20px; margin:0; letter-spacing:-.01em; }
+  header small { color:var(--mute); }
+  main { padding:0 12px; max-width:760px; margin:0 auto; }
+  nav { position:fixed; bottom:0; left:0; right:0; display:flex; background:var(--card); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); z-index:5; }
+  nav button { flex:1; border:0; background:none; padding:12px 0 14px; font:inherit; font-size:13px; color:var(--mute); }
+  nav button.on { color:var(--acc); font-weight:600; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--mute); margin:18px 4px 8px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px 14px; margin-bottom:8px; }
+  .row { display:flex; gap:10px; align-items:flex-start; }
+  .row .grow { flex:1; min-width:0; }
+  .t { font-weight:600; }
+  .m { color:var(--mute); font-size:13px; }
+  .snip { color:var(--mute); font-size:13px; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .chip { display:inline-block; font-size:11px; padding:2px 7px; border-radius:99px; background:var(--chip); color:var(--acc); margin-right:4px; }
+  .chip.hot { background:var(--warn); color:#fff; }
+  .ico { font-size:20px; width:26px; text-align:center; }
+  input, textarea { width:100%; font:inherit; padding:11px 12px; border:1px solid var(--line); border-radius:10px; background:var(--card); color:var(--ink); }
+  button.b { font:inherit; border:0; border-radius:10px; padding:10px 14px; background:var(--acc); color:#fff; font-weight:600; }
+  button.ghost { font:inherit; border:1px solid var(--line); border-radius:8px; padding:5px 10px; background:none; color:var(--ink); font-size:13px; }
+  .bar { display:flex; gap:8px; margin:10px 0; }
+  .filters { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+  .filters button { font:inherit; font-size:13px; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:99px; padding:4px 11px; }
+  .filters button.on { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .answer { white-space:pre-wrap; }
+  .empty { color:var(--mute); text-align:center; padding:30px 10px; }
+  #sheet { position:fixed; inset:0; background:rgba(0,0,0,.45); display:none; z-index:10; }
+  #sheet .panel { position:absolute; inset:6vh 0 0 0; background:var(--bg); border-radius:16px 16px 0 0; overflow:auto; padding:14px 14px 40px; }
+  .bubble { padding:9px 12px; border-radius:14px; margin:6px 0; max-width:85%; white-space:pre-wrap; word-wrap:break-word; background:var(--card); border:1px solid var(--line); }
+  .bubble.out { margin-left:auto; background:var(--acc); color:#fff; border-color:var(--acc); }
+  .body { white-space:pre-wrap; word-wrap:break-word; font-size:14px; }
+  code { font-size:12px; word-break:break-all; background:var(--chip); padding:2px 5px; border-radius:5px; }
+  label { display:block; font-size:13px; color:var(--mute); margin:10px 0 4px; }
+  .err { color:var(--warn); font-size:13px; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<header><h1>comms</h1><small id="stat"></small></header>
+<main id="view"></main>
+<nav>
+  <button data-tab="today" class="on">Today</button>
+  <button data-tab="search">Search</button>
+  <button data-tab="ask">Ask</button>
+  <button data-tab="setup">Setup</button>
+</nav>
+<div id="sheet"><div class="panel" id="panel"></div></div>
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => (s ?? "").toString().replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const api = async (path, opts={}) => {
+  const r = await fetch(path, {headers:{"content-type":"application/json"}, ...opts});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || r.statusText);
+  return j;
+};
+const ICON = {package:"📦", bill:"💵", appointment:"📅", deadline:"⏳", task:"📝"};
+const when = ts => {
+  const d = new Date(ts*1000), now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"});
+  return d.toLocaleDateString([], {month:"short", day:"numeric"});
+};
+const dueLabel = due => {
+  if (!due) return "";
+  const d = new Date(due.length > 10 ? due : due + "T12:00");
+  const days = Math.round((new Date(due.slice(0,10)+"T00:00") - new Date(new Date().toDateString())) / 864e5);
+  const rel = days === 0 ? "today" : days === 1 ? "tomorrow" : days === -1 ? "yesterday" : days < 0 ? `${-days}d ago` : days < 7 ? d.toLocaleDateString([], {weekday:"short"}) : d.toLocaleDateString([], {month:"short", day:"numeric"});
+  return rel + (due.length > 10 ? " " + d.toLocaleTimeString([], {hour:"numeric", minute:"2-digit"}) : "");
+};
+
+function msgCard(m) {
+  const who = m.direction === "out" ? "→ " + (m.thread || "") : (m.sender_name || m.sender);
+  const chips = (m.importance >= 3 ? '<span class="chip hot">act</span>' : "") + (m.category ? `<span class="chip">${esc(m.category)}</span>` : "");
+  return `<div class="card" onclick="openMsg(${m.id})"><div class="row">
+    <div class="ico">${m.source === "sms" ? "💬" : "✉️"}</div>
+    <div class="grow"><div class="row"><div class="grow t">${esc(who)}</div><div class="m">${when(m.ts)}</div></div>
+    ${m.subject ? `<div>${esc(m.subject)}</div>` : ""}
+    <div class="snip">${esc(m.summary || m.snippet)}</div><div>${chips}</div></div></div></div>`;
+}
+
+function itemCard(i) {
+  const late = i.due && i.due.slice(0,10) < new Date().toISOString().slice(0,10);
+  return `<div class="card"><div class="row">
+    <div class="ico">${ICON[i.kind] || "•"}</div>
+    <div class="grow" onclick="openMsg(${i.message_id})">
+      <div class="t">${esc(i.title)}${i.amount ? " · " + esc(i.amount) : ""}</div>
+      <div class="m">${i.due ? `<span class="${late ? "err" : ""}">${dueLabel(i.due)}</span> · ` : ""}${esc(i.sender_name || i.sender || "")}</div>
+      ${i.tracking ? `<div class="m"><a href="${esc(i.tracking_url)}" target="_blank" onclick="event.stopPropagation()">${esc(i.carrier || "")} ${esc(i.tracking)}</a></div>` : ""}
+      ${i.track_status ? `<div class="m">🚚 ${esc(i.track_status.replace(/([a-z])([A-Z])/g, "$1 $2"))}${i.track_event ? " — " + esc(i.track_event) : ""}</div>` : ""}
+    </div>
+    <div style="display:flex;flex-direction:column;gap:6px">
+      <button class="ghost" onclick="done(${i.id}, '${i.kind === "package" ? "delivered" : "done"}')">${i.kind === "package" ? "Got it" : "Done"}</button>
+      <button class="ghost" title="Not a real ${esc(i.kind)} — teach the sorter" onclick="wrong(${i.id})">Wrong</button>
+    </div>
+  </div></div>`;
+}
+
+async function undoItem(id) {
+  await api(`api/items/${id}/undo`, {method:"POST"});
+  show("today");
+}
+async function wrong(id) {
+  await api(`api/items/${id}/wrong`, {method:"POST"});
+  show("today");
+}
+async function renameSender(mid, who) {
+  const n = prompt(`What should comms call ${who}? (blank = use the phone's name)`, "");
+  if (n === null) return;
+  await api("api/nickname", {method:"POST", body:JSON.stringify({message_id: mid, nickname: n})});
+  closeSheet(); show(location.hash.slice(1) || "today");
+}
+async function ignoreSender(mid, who) {
+  if (!confirm(`Ignore ${who}? No more items or alerts from them (you can undo in Setup).`)) return;
+  const r = await api("api/rules/ignore", {method:"POST", body:JSON.stringify({message_id: mid})});
+  closeSheet(); show("today");
+}
+function waitCard(w) {
+  const hrs = (Date.now()/1000 - w.since) / 3600;
+  const age = hrs < 1 ? "just now" : hrs < 24 ? `${Math.round(hrs)}h` : `${Math.round(hrs/24)}d`;
+  return `<div class="card"><div class="row">
+    <div class="ico">${w.source === "sms" ? "💬" : "✉️"}</div>
+    <div class="grow" onclick="openMsg(${w.message_id})">
+      <div class="t">${esc(w.who || "")}${w.subject ? ` · <span class="m">${esc(w.subject)}</span>` : ""}${w.kind === "news" ? ` <span class="chip">news · worth a reply</span>` : ""}</div>
+      <div style="border-left:3px solid var(--line);padding-left:8px;margin:4px 0">${esc((w.snippet || "").trim() || w.ask || "")}</div>
+      ${w.kind === "news" && w.ask ? `<div class="m">${esc(w.ask)}</div>` : ""}
+      <div class="m"><span class="${hrs > 24 && w.kind !== "news" ? "err" : ""}">${w.kind === "news" ? "shared" : "waiting"} ${age}</span></div>
+    </div>
+    <button class="ghost" onclick="dismissWait(${w.id})">✕</button>
+  </div></div>`;
+}
+async function dismissWait(id) {
+  await api(`api/waiting/${id}/dismiss`, {method:"POST"});
+  show("today");
+}
+async function done(id, status) {
+  await api(`api/items/${id}`, {method:"POST", body:JSON.stringify({status})});
+  show("today");
+}
+
+async function openMsg(id) {
+  const m = await api(`api/message/${id}`);
+  const whoName = esc((m.sender_name || (m.source === "sms" ? m.thread : m.sender) || "").replace(/'/g, ""));
+  let html = `<div class="bar"><button class="ghost" onclick="closeSheet()">✕ Close</button>
+    ${m.direction === "in" ? `<button class="ghost" onclick="renameSender(${m.id}, '${whoName}')">Rename</button>` : ""}
+    <button class="ghost" onclick="ignoreSender(${m.id}, '${whoName}')">Ignore sender</button>
+    <span class="m" style="margin-left:auto">#${m.id}</span></div>`;
+  if (m.source === "sms") {
+    const t = await api(`api/thread/${id}?limit=60`);
+    html += `<div class="t">${esc(m.sender_name || m.thread)}</div><div class="m">${esc(m.thread)}</div>`;
+    const isGroup = (m.thread || "").startsWith("gm:");
+    html += t.map(x => `<div class="bubble ${x.direction}" ${x.id === id ? 'style="outline:2px solid var(--warn)"' : ""}>${isGroup && x.direction === "in" ? `<div class="m" style="font-size:11px">${esc(x.sender_name || x.sender || "")}</div>` : ""}${esc(x.body)}<div class="m" style="color:inherit;opacity:.7;font-size:11px">${new Date(x.ts*1000).toLocaleString()}</div></div>`).join("");
+  } else {
+    html += `<div class="t">${esc(m.subject)}</div>
+      <div class="m">${esc(m.sender_name || "")} &lt;${esc(m.sender)}&gt; · ${new Date(m.ts*1000).toLocaleString()}</div>
+      <div class="m">to ${esc(m.recipients)} · ${esc(m.account)}</div>`;
+    if (m.summary) html += `<div class="card" style="margin-top:10px"><span class="chip">${esc(m.category)}</span> ${esc(m.summary)}</div>`;
+    html += m.items.map(i => `<div class="card">${ICON[i.kind] || ""} ${esc(i.title)} ${i.due ? "· " + dueLabel(i.due) : ""} ${i.amount ? "· " + esc(i.amount) : ""} <span class="chip">${esc(i.status)}</span></div>`).join("");
+    html += `<div class="card body">${esc(m.body)}</div>`;
+  }
+  $("#panel").innerHTML = html;
+  $("#sheet").style.display = "block";
+}
+function closeSheet() { $("#sheet").style.display = "none"; }
+$("#sheet").addEventListener("click", e => { if (e.target.id === "sheet") closeSheet(); });
+
+const views = {
+  async today(v) {
+    const d = await api("api/digest?days=3");
+    const groups = {};
+    d.items.forEach(i => (groups[i.kind] ??= []).push(i));
+    let html = "";
+    if (d.waiting && d.waiting.length) html += `<h2>Waiting on you</h2>` + d.waiting.map(waitCard).join("");
+    if (!d.items.length && !d.important.length && !(d.waiting || []).length) html = `<div class="empty">Nothing needs you right now.<br><span class="m">New mail is checked every few minutes; the local model sorts it as it arrives.</span></div>`;
+    for (const [kind, label] of [["bill","Bills"],["appointment","Appointments"],["deadline","Deadlines"],["task","Asked of you"],["package","Packages"]]) {
+      if (groups[kind]) html += `<h2>${label}</h2>` + groups[kind].map(itemCard).join("");
+    }
+    if (d.cleared && d.cleared.length) html += `<h2>Recently cleared</h2>` + d.cleared.map(c => `<div class="card"><div class="row">
+        <div class="ico">✓</div>
+        <div class="grow" ${c.resolved_by ? `onclick="openMsg(${c.resolved_by})"` : ""}><div class="t" style="text-decoration:line-through;opacity:.7">${esc(c.title)}</div>
+          <div class="m">${esc(c.resolved_note || "")} · ${esc(c.sender_name || c.sender || "")} · ${when(c.resolved_at)}</div></div>
+        <button class="ghost" onclick="undoItem(${c.id})">Undo</button></div></div>`).join("");
+    if (d.important.length) html += `<h2>Worth a look · last 3 days</h2>` + d.important.map(msgCard).join("");
+    v.innerHTML = html;
+  },
+  async search(v) {
+    v.innerHTML = `<div class="bar"><input id="q" placeholder="Search texts and email" autocomplete="off"></div>
+      <div class="filters" id="f"><button data-s="" class="on">All</button><button data-s="sms">Texts</button><button data-s="gmail">Email</button></div><div id="res"></div>`;
+    let src = "";
+    const run = async () => {
+      const q = $("#q").value.trim();
+      const smart = q.split(/\s+/).length >= 2 ? "&smart=true" : "";
+      const r = await api(`api/search?limit=50&q=${encodeURIComponent(q)}${src ? "&source=" + src : ""}${smart}`);
+      $("#res").innerHTML = r.length ? r.map(msgCard).join("") : `<div class="empty">No matches.</div>`;
+    };
+    let t; $("#q").addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 250); });
+    $("#f").addEventListener("click", e => { if (!e.target.dataset) return; src = e.target.dataset.s ?? src;
+      [...$("#f").children].forEach(b => b.classList.toggle("on", b === e.target)); run(); });
+    run(); $("#q").focus();
+  },
+  async ask(v) {
+    v.innerHTML = `<div class="bar"><input id="aq" placeholder="e.g. when is the HECO bill due?"><button class="b" id="go">Ask</button></div>
+      <div class="m">Answered by the model on your server, from your own messages.</div><div id="ans"></div>`;
+    const go = async () => {
+      const q = $("#aq").value.trim(); if (!q) return;
+      $("#ans").innerHTML = `<div class="empty">Searching and reading…</div>`;
+      try {
+        const r = await api(`api/ask?q=${encodeURIComponent(q)}`);
+        const linked = esc(r.answer).replace(/\[(\d+)\]/g, (_, id) => `<a href="#" onclick="openMsg(${id});return false">[${id}]</a>`);
+        $("#ans").innerHTML = `<div class="card answer">${linked}</div><h2>Sources</h2>` + r.messages.map(msgCard).join("");
+      } catch (e) { $("#ans").innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+    };
+    $("#go").onclick = go; $("#aq").addEventListener("keydown", e => e.key === "Enter" && go());
+  },
+  async setup(v) {
+    const [st, s] = await Promise.all([api("api/status"), api("api/settings")]);
+    const base = s.base_url || location.href.replace(/#.*$/, "").replace(/[^/]*$/, "");
+    const acc = st.accounts.map(a => `<div class="card"><div class="row"><div class="grow">
+        <div class="t">${esc(a.address)}</div>
+        <div class="m">${a.last_error ? `<span class="err">${esc(a.last_error)}</span>` : a.last_sync ? (a.backfill_done ? "synced " : "backfilling… ") + when(a.last_sync) : "waiting for first sync"}</div></div>
+        <button class="ghost" onclick="delAcct(${a.id}, '${esc(a.address)}')">Remove</button></div></div>`).join("");
+    v.innerHTML = `
+      <h2>Status</h2><div class="card m">
+        ${st.messages} messages (${st.gmail} email, ${st.sms} texts) · ${st.open_items} open items<br>
+        Local model: ${st.llm.ok ? "✅ " + esc((st.llm.models || []).join(", ")) : `<span class="err">❌ ${esc(st.llm.error)}</span>`}<br>
+        Triage: ${st.untriaged} waiting${st.triage.llm_error ? ` · <span class="err">${esc(st.triage.llm_error)}</span>` : ""}
+        <div style="margin-top:8px"><button class="ghost" onclick="api('api/sync',{method:'POST'}).then(()=>alert('Checking mail now'))">Check mail now</button>
+        <button class="ghost" onclick="api('api/triage/retry',{method:'POST'}).then(r=>alert(r.requeued+' re-queued'))">Retry failed triage</button></div></div>
+
+      <h2>Gmail accounts</h2>${acc}
+      <div class="card">
+        <div class="m">Each account needs 2-Step Verification on, then an app password from
+          <a href="https://myaccount.google.com/apppasswords" target="_blank">myaccount.google.com/apppasswords</a> (sign in as that account).</div>
+        <label>Gmail address</label><input id="addr" type="email" autocomplete="off">
+        <label>App password (16 letters)</label><input id="pw" autocomplete="off">
+        <div class="bar"><button class="b" id="add">Add account</button><span id="adderr" class="err"></span></div>
+      </div>
+
+      <h2>Texts</h2><div class="card m">
+        Optional. Point an SMS forwarder's webhook at:<br><code>${esc(base)}api/ingest/sms?token=${esc(s.ingest_token)}</code>
+        <div style="margin-top:6px">Accepts SMS Gateway for Android webhooks, or JSON <code>{"from","body","ts","direction","name"}</code>. Texts backed up to Gmail by SMS Backup+ are picked up automatically.</div></div>
+
+      <h2>Reminders in your calendar</h2><div class="card m">
+        Subscribe in ICSx⁵ (Android) with:<br><code>${esc(base)}calendar.ics?token=${esc(s.feed_token)}</code>
+        <div style="margin-top:6px">Bills, appointments and deadlines appear with an alarm the day before.</div></div>
+
+      <h2>Phone notifications (ntfy)</h2><div class="card" id="nt">
+        ${s.ntfy_local ? `
+        <div class="m">Sent through ntfy on <b>your server</b> — never leaves the tailnet. In the ntfy app: <b>+</b> → topic below → <b>Use another server</b> → server below → Subscribe. Keep Tailscale on.</div>
+        ${s.ntfy_topic ? `<label>Server</label><code>${esc(s.ntfy_server || "https://<your-server>/ntfy")}</code>
+        <label>Topic</label><code>${esc(s.ntfy_topic)}</code>
+        <div class="bar"><button class="b" id="testnt">Send test</button><button class="ghost" id="newnt">New topic</button><span id="nterr" class="err"></span></div>`
+        : `<div class="bar"><button class="b" id="newnt">Set up notifications</button><span id="nterr" class="err"></span></div>`}
+        <details style="margin-top:8px"><summary class="m">Use an outside ntfy server instead</summary>` : ""}
+        <label>Topic URL</label><input id="ntfy" placeholder="https://ntfy.sh/your-secret-topic" value="${esc(s.ntfy_url || "")}">
+        <div class="bar"><button class="ghost" id="savent">Save</button>${s.ntfy_local ? "" : `<button class="ghost" id="testnt">Send test</button><span id="nterr" class="err"></span>`}</div>
+        ${s.ntfy_local ? `<div class="m">Only used when no server topic is set.</div></details>` : ""}
+      </div>
+      <h2>Live package tracking (17TRACK)</h2><div class="card">
+        <div class="m">${s.track17_set ? "✅ Key saved." + (st.tracking && st.tracking.error ? ` <span class="err">${esc(st.tracking.error)}</span>` : st.tracking && st.tracking.checked ? " Last checked " + when(st.tracking.checked) : "") :
+          `Free account at <a href="https://features.17track.net/en/api" target="_blank">17track.net API</a> (100 packages/month) → Settings → Security → Access Key. Only tracking numbers are sent.`}</div>
+        <label>Access key</label><input id="t17" placeholder="${s.track17_set ? "•••••• (saved)" : "paste key"}" autocomplete="off">
+        <div class="bar"><button class="ghost" id="savet17">Save</button><button class="ghost" id="chkt17">Check now</button><span id="t17err" class="err"></span></div>
+      </div>
+      <h2>Ignored senders</h2><div class="card" id="rules"><span class="m">Loading…</span></div>
+      <h2>For other tools</h2><div class="card m">API docs (also an Open WebUI tool server): <a href="docs">docs</a> · <a href="openapi.json">openapi.json</a> · v${esc(st.version).slice(0,7)}</div>`;
+    api("api/rules").then(rs => {
+      $("#rules").innerHTML = rs.length ? rs.map(r => `<div class="row" style="margin:4px 0"><div class="grow">${esc(r.label || r.sender)} <span class="m">${esc(r.sender)}</span></div>
+        <button class="ghost" onclick="api('api/rules/${r.id}',{method:'DELETE'}).then(()=>show('setup'))">Undo</button></div>`).join("")
+        : `<span class="m">None. Use "Ignore sender" on any message to stop items and alerts from it.</span>`;
+    });
+    $("#savet17").onclick = async () => { await api("api/settings", {method:"POST", body:JSON.stringify({track17_key:$("#t17").value})}); show("setup"); };
+    $("#chkt17").onclick = async () => { $("#t17err").textContent = "Checking…";
+      try { const r = await api("api/tracking/check", {method:"POST"}); $("#t17err").textContent = JSON.stringify(r); } catch (e) { $("#t17err").textContent = e.message; } };
+    $("#add").onclick = async () => {
+      $("#adderr").textContent = "Checking with Gmail…";
+      try { await api("api/accounts", {method:"POST", body:JSON.stringify({address:$("#addr").value, password:$("#pw").value})}); show("setup"); }
+      catch (e) { $("#adderr").textContent = e.message; }
+    };
+    $("#savent").onclick = async () => { await api("api/settings", {method:"POST", body:JSON.stringify({ntfy_url:$("#ntfy").value})}); show("setup"); };
+    if ($("#testnt")) $("#testnt").onclick = async () => { try { await api("api/notify/test", {method:"POST"}); $("#nterr").textContent = "Sent — check your phone"; } catch (e) { $("#nterr").textContent = e.message; } };
+    if ($("#newnt")) $("#newnt").onclick = async () => {
+      if ($("#testnt") && !confirm("Make a new topic? You'll need to re-subscribe in the app.")) return;
+      await api("api/settings", {method:"POST", body:JSON.stringify({new_ntfy_topic:true})}); show("setup"); };
+  },
+};
+async function delAcct(id, addr) {
+  if (!confirm(`Stop syncing ${addr}?`)) return;
+  const purge = confirm("Also delete its stored messages from this server?");
+  await api(`api/accounts/${id}?purge=${purge}`, {method:"DELETE"}); show("setup");
+}
+
+async function show(tab) {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  try { await views[tab]($("#view")); } catch (e) { $("#view").innerHTML = `<div class="card err">${esc(e.message)}</div>`; }
+  location.hash = tab;
+}
+document.querySelector("nav").addEventListener("click", e => e.target.dataset.tab && show(e.target.dataset.tab));
+api("api/status").then(s => {
+  $("#stat").textContent = `${s.messages} msgs · ${s.open_items} open`;
+  const h = location.hash.slice(1);
+  show(h in views ? h : (s.accounts.length || s.sms) ? "today" : "setup");
+}).catch(() => show("today"));
+</script>
+</body>
+</html>

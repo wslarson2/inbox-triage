@@ -1,6 +1,7 @@
-name = "hello"
+name = "inbox-triage"
 port = 8000
 service = "app"
 health = "/healthz"
 public = false
-description = "Pipeline smoke test: shows the deployed commit and host."
+description = "Texts + Gmail, searchable; local Qwen sorts packages, bills and due dates."
+title = "Barnyard Scuttlebutt"

@@ -2,6 +2,26 @@ services:
   app:
     build:
       context: .
+      network: host   # build-time DNS: the host resolver isn't reachable from the build sandbox
       args:
         APP_VERSION: ${ALA_WAI_SHA:-dev}
-    # No `ports:` — the ala-wai proxy reaches this as app-hello:8000.
+    environment:
+      ALA_WAI_PREFIX: ${ALA_WAI_PREFIX:-}
+      TZ: America/Chicago
+      # llama.cpp on the host. 8080 = Qwen3 4B on the GPU (fast triage);
+      # point ASK_LLM_URL at :8081 (8B, CPU) for slower but better answers.
+      LLM_URL: http://host.docker.internal:8080/v1
+      # ASK_LLM_URL: http://host.docker.internal:8081/v1
+      VERIFY_LLM_URL: http://host.docker.internal:8081/v1   # 8B double-checks items before Today
+      BACKFILL_DAYS: "90"     # how much old mail to pull when an account is added
+      TRIAGE_DAYS: "45"       # older mail is searchable but not run through the model
+      SYNC_MINUTES: "3"
+      NTFY_INTERNAL: http://app-ntfy:80   # self-hosted ntfy (wslarson2/ntfy) on the ala-wai network
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - commsdata:/data       # messages, extracted items, account app passwords
+    # No `ports:` — the ala-wai proxy reaches this as app-comms:8000.
+
+volumes:
+  commsdata:
