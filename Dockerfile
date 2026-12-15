@@ -1,0 +1,8 @@
+FROM python:3.13-slim
+ARG APP_VERSION=dev
+ENV APP_VERSION=${APP_VERSION} PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY app.py .
+USER nobody
+EXPOSE 8000
+CMD ["python", "app.py"]

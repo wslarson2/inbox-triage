@@ -1,0 +1,6 @@
+name = "hello"
+port = 8000
+service = "app"
+health = "/healthz"
+public = false
+description = "Pipeline smoke test: shows the deployed commit and host."

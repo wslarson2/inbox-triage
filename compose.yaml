@@ -1,0 +1,7 @@
+services:
+  app:
+    build:
+      context: .
+      args:
+        APP_VERSION: ${ALA_WAI_SHA:-dev}
+    # No `ports:` — the ala-wai proxy reaches this as app-hello:8000.
